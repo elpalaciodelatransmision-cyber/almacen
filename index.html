@@ -592,6 +592,22 @@ dialog h2{margin:0 0 14px;font-size:19px}
 #bc{max-width:100%;background:#fff;border-radius:6px}
 svg.bcsvg{max-width:100%;background:#fff;border-radius:6px;margin-top:8px}
 .lblprev{text-align:center}.lblprev .n{font-weight:700;margin-top:6px}
+.lblprev .etq{margin:0 auto;border:1px solid #9aa0a6;border-radius:4px;text-align:left}
+/* Etiqueta Zebra 76.2 × 50.8 mm (opción B, aprobada 26 nov 2026): nombre en franja negra, datos, código y barras pequeñas */
+.etq{width:76.2mm;height:50.8mm;box-sizing:border-box;overflow:hidden;background:#fff;color:#000;font-family:Arial,sans-serif;break-inside:avoid;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.etq+.etq{break-before:page;page-break-before:always}
+.etq .etqin{width:100%;height:100%;display:flex;flex-direction:column}
+.etq .top{background:#000;color:#fff;padding:1.5mm 2.5mm;font-size:12pt;font-weight:800;line-height:1.1;overflow:hidden;text-transform:uppercase;flex:0 0 auto}
+.etq .mid{display:flex;gap:2mm;padding:1.2mm 2.5mm 0;flex:1 1 auto;min-height:0;overflow:hidden}
+.etq .dat{flex:1;min-width:0;font-size:10pt;line-height:1.25}
+.etq .dat b{display:block;font-size:6.5pt;font-weight:700;letter-spacing:.2mm;margin-top:.3mm}
+.etq .dat .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.etq .cod{border:.5mm solid #000;border-radius:1mm;padding:.8mm 1.5mm;text-align:center;align-self:flex-start;white-space:nowrap}
+.etq .cod small{display:block;font-size:6pt;font-weight:700}
+.etq .cod span{font-size:14pt;font-weight:800}
+.etq .bc{flex:0 0 auto;padding:.5mm 2.5mm 1.5mm;text-align:center}
+.etq .bc svg{display:block;margin:0 auto;height:7mm;max-width:100%}
+.etq .num{font-size:7pt;font-weight:700;letter-spacing:.4mm;line-height:1;margin-top:.4mm}
 #printSheet{display:none}
 #reaDlg .rea-ex{margin:0 0 10px;color:var(--mute);font-size:14px}
 .rea-tools{display:flex;flex-wrap:wrap;gap:8px;margin-bottom:10px}
@@ -1170,7 +1186,7 @@ body[data-inv=no] #btnReacomodar,body[data-inv=no] #btnImport,body[data-inv=no] 
 
 <dialog id="lblDlg">
   <h2>Etiqueta de código de barras</h2>
-  <div class="lblprev"><svg id="bc"></svg><div class="n" id="lblName"></div><div class="muted" id="lblMsg"></div></div>
+  <div class="lblprev"><div id="lblVista"></div><div class="muted" id="lblMsg"></div></div>
   <div class="fg" style="margin-top:12px"><div><label for="lblCopies" style="font-size:13px;font-weight:600">Copias</label><input id="lblCopies" type="number" min="1" max="100" value="1"></div></div>
   <div class="fg" style="margin-top:10px"><div><label for="lblDown" style="font-size:13px;font-weight:600">Bajar (mm)</label><input id="lblDown" type="number" step="0.5" min="-25" max="25" value="0"></div><div><label for="lblRight" style="font-size:13px;font-weight:600">Mover a la derecha (mm)</label><input id="lblRight" type="number" step="0.5" min="-25" max="25" value="0"></div></div>
   <div class="muted" style="font-size:13px;margin-top:4px">Si la impresión sale arriba o a un lado, ajusta aquí (números negativos la mueven al revés). Se guarda para las próximas etiquetas.</div>
@@ -2094,14 +2110,20 @@ $('#newForm').onsubmit = e => {
 };
 
 /* ---------- Etiquetas ---------- */
+// Barras pequeñas y nítidas: cada raya mide 3 puntos de la Zebra (0.375 mm a 203 ppp); si el código es muy largo, 2 puntos
 function drawBarcode(svg, code){
   if (typeof JsBarcode === 'undefined') return false;
   const c = String(code);
   const fm = /^\d{12}$/.test(c) ? ['UPC', 'CODE128'] : /^\d{13}$/.test(c) ? ['EAN13', 'CODE128'] : ['CODE128'];
   for (const f of fm) {
     let ok = true;
-    try { JsBarcode(svg, c, { format: f, width: 2, height: 64, displayValue: true, fontSize: 14, margin: 8, valid: v => { if (!v) ok = false; } }); } catch(e) { ok = false; }
-    if (ok) return true;
+    try { JsBarcode(svg, c, { format: f, width: 2, height: 40, displayValue: false, margin: 0, valid: v => { if (!v) ok = false; } }); } catch(e) { ok = false; }
+    if (!ok) continue;
+    const w = parseFloat(svg.getAttribute('width')), h = parseFloat(svg.getAttribute('height')), mods = w / 2;
+    const mm = mods * 0.375 <= 70 ? 0.375 : 0.25;
+    svg.setAttribute('viewBox', `0 0 ${w} ${h}`); svg.setAttribute('preserveAspectRatio', 'none');
+    svg.removeAttribute('width'); svg.removeAttribute('height'); svg.style.width = (mods * mm) + 'mm';
+    return true;
   }
   return false;
 }
@@ -2111,27 +2133,50 @@ const LBL_KEY = 'palacio_lbl_v1';
 let LBL_OFF = { down: 0, right: 0 };
 try { Object.assign(LBL_OFF, JSON.parse(localStorage.getItem(LBL_KEY) || '{}')); } catch(e) {}
 const mmVal = sel => Math.max(-25, Math.min(25, parseFloat($(sel).value) || 0));
+// Orden pedido por el dueño: nombre, referencia, vehículo (marca en los insumos), modelo, código del programa, barras
+function etqHtml(it, off){
+  const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+  const ok = drawBarcode(svg, it.code);
+  const ins = it.tipo === 'ins';
+  const dato = (t, v, cls) => v ? `<b>${t}</b><div class="${cls}">${esc(v)}</div>` : '';
+  const tr = off ? ` style="transform:translate(${off.right}mm,${off.down}mm)"` : '';
+  return { ok, html: `<div class="etq"><div class="etqin"${tr}><div class="top">${esc(it.name)}</div><div class="mid"><div class="dat">` +
+    dato('REFERENCIA', it.ref, 'ell') + dato(ins ? 'MARCA' : 'VEHÍCULO', it.brand, 'v') + dato('MODELO', it.model, 'ell') + `</div>` +
+    (it.sc ? `<div class="cod"><small>CÓDIGO</small><span>${esc(it.sc)}</span></div>` : '') + `</div>` +
+    `<div class="bc">${ok ? svg.outerHTML : ''}<div class="num">${esc(it.code)}</div></div></div></div>` };
+}
+// Si el texto no cabe (por ejemplo 7 marcas en Vehículo), la letra se achica sola lo justo, sin bajar de lo legible
+const mmPx = mm => mm * 96 / 25.4;
+function ajustarEtq(etq){
+  const top = etq.querySelector('.top'), mid = etq.querySelector('.mid'), dat = etq.querySelector('.dat');
+  for (let f = 12; top.offsetHeight > mmPx(13) && f > 8.5; ) { f -= .5; top.style.fontSize = f + 'pt'; }
+  for (let f = 10; mid.scrollHeight > mid.clientHeight + 1 && f > 7; ) { f -= .5; dat.style.fontSize = f + 'pt'; }
+}
+// Arma la etiqueta en un lugar visible fuera de la pantalla para poder medirla
+function etqAjustada(it, off){
+  const e = etqHtml(it, off), host = document.createElement('div');
+  host.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden';
+  host.innerHTML = e.html; document.body.appendChild(host);
+  ajustarEtq(host.firstElementChild);
+  e.html = host.innerHTML; host.remove();
+  return e;
+}
 function openLabel(it){
   if (!it.code) return;
   lblItem = it;
-  $('#lblName').innerHTML = scBadge(it) + esc(it.name); $('#lblCopies').value = 1;
+  $('#lblCopies').value = 1;
   $('#lblDown').value = LBL_OFF.down; $('#lblRight').value = LBL_OFF.right;
-  const ok = drawBarcode($('#bc'), it.code);
-  $('#lblMsg').textContent = ok ? '' : 'No se pudo dibujar el código de barras (¿sin internet?). Código: ' + it.code;
+  const e = etqAjustada(it);
+  $('#lblVista').innerHTML = e.html;
+  $('#lblMsg').textContent = e.ok ? '' : 'No se pudo dibujar el código de barras (¿sin internet?). Código: ' + it.code;
   $('#lblDlg').showModal();
 }
 $('#lblClose').onclick = () => $('#lblDlg').close();
 $('#lblPrint').onclick = () => {
   const n = Math.min(100, Math.max(1, parseInt($('#lblCopies').value, 10) || 1));
-  // El código de barras escala dentro de la etiqueta sin deformarse
-  const bc = $('#bc').cloneNode(true); bc.removeAttribute('id');
-  const w = parseFloat(bc.getAttribute('width')), h = parseFloat(bc.getAttribute('height'));
-  if (w && h && !bc.getAttribute('viewBox')) bc.setAttribute('viewBox', `0 0 ${w} ${h}`);
-  bc.removeAttribute('width'); bc.removeAttribute('height'); bc.setAttribute('preserveAspectRatio', 'xMidYMid meet');
   LBL_OFF = { down: mmVal('#lblDown'), right: mmVal('#lblRight') };
   try { localStorage.setItem(LBL_KEY, JSON.stringify(LBL_OFF)); } catch(e) {}
-  const one = `<div class="lbl"><div class="lblin" style="transform:translate(${LBL_OFF.right}mm,${LBL_OFF.down}mm)">${lblItem.sc ? `<div class="sc">${esc(lblItem.sc)}</div>` : ''}<div class="n">${esc(lblItem.name)}</div>${bc.outerHTML}</div></div>`;
-  $('#printSheet').innerHTML = one.repeat(n);
+  $('#printSheet').innerHTML = etqAjustada(lblItem, LBL_OFF).html.repeat(n);
   window.print();
   setTimeout(() => { $('#printSheet').innerHTML = ''; }, 500);
 };
